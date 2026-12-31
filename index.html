@@ -1078,6 +1078,7 @@
     const pad4 = n => String(n).padStart(4, '0');
 
     const HD_SPRITE_OVERRIDE = { 53: 10253, 223: 10250 };
+    const HD_LOCAL_BIN = id => `images/hd/${id}.bin`;
     const HD_CDN_LIST = [
       id => `https://cdn.jsdelivr.net/gh/PokeAPI/sprites@master/sprites/pokemon/other/official-artwork/${id}.png`,
       id => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`
@@ -1098,7 +1099,24 @@
       if (sid && HD_IMG_CACHE.get(sid)) return HD_IMG_CACHE.get(sid);
       const b64 = EMBEDDED_IMG[paldeaId];
       if (b64) return 'data:image/webp;base64,' + b64;
-      return sid ? HD_CDN_LIST[0](sid) : null;
+      return null;
+    }
+
+    function isWebpBytes(buf) {
+      if (!buf || buf.byteLength < 12) return false;
+      const b = new Uint8Array(buf, 0, 12);
+      return b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+             b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+    }
+
+    function tryImageUrl(url) {
+      return new Promise(resolve => {
+        const loader = new Image();
+        loader.decoding = 'async';
+        loader.onload = () => resolve(url);
+        loader.onerror = () => resolve(null);
+        loader.src = url;
+      });
     }
 
     function resolveHdArtwork(spriteId) {
@@ -1106,28 +1124,40 @@
       if (HD_IMG_CACHE.has(spriteId)) return Promise.resolve(HD_IMG_CACHE.get(spriteId) || null);
       if (HD_IMG_PENDING.has(spriteId)) return HD_IMG_PENDING.get(spriteId);
 
-      const task = new Promise(resolve => {
-        let idx = 0;
-        function tryNext() {
-          if (idx >= HD_CDN_LIST.length) {
-            HD_IMG_CACHE.set(spriteId, false);
-            HD_IMG_PENDING.delete(spriteId);
-            resolve(null);
-            return;
-          }
-          const url = HD_CDN_LIST[idx++](spriteId);
-          const loader = new Image();
-          loader.decoding = 'async';
-          loader.onload = () => {
-            HD_IMG_CACHE.set(spriteId, url);
-            HD_IMG_PENDING.delete(spriteId);
-            resolve(url);
-          };
-          loader.onerror = () => tryNext();
-          loader.src = url;
+      const task = (async () => {
+        const binUrl = HD_LOCAL_BIN(spriteId);
+        // 1. Primary: fetch local .bin (WebP binary) & wrap as image/webp Blob for 100% Safari/iPadOS compatibility
+        if (typeof fetch === 'function' && location.protocol !== 'file:') {
+          try {
+            const res = await fetch(binUrl);
+            if (res.ok) {
+              const buf = await res.arrayBuffer();
+              if (isWebpBytes(buf)) {
+                const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'image/webp' }));
+                HD_IMG_CACHE.set(spriteId, blobUrl);
+                HD_IMG_PENDING.delete(spriteId);
+                return blobUrl;
+              }
+            }
+          } catch {}
         }
-        tryNext();
-      });
+
+        // 2. Fallback: direct local .bin image load (works on file:// in browsers that sniff WebP) or CDN
+        const candidates = [binUrl, ...HD_CDN_LIST.map(fn => fn(spriteId))];
+        for (const url of candidates) {
+          const okUrl = await tryImageUrl(url);
+          if (okUrl) {
+            HD_IMG_CACHE.set(spriteId, okUrl);
+            HD_IMG_PENDING.delete(spriteId);
+            return okUrl;
+          }
+        }
+
+        HD_IMG_CACHE.set(spriteId, false);
+        HD_IMG_PENDING.delete(spriteId);
+        return null;
+      })();
+
       HD_IMG_PENDING.set(spriteId, task);
       return task;
     }
@@ -1137,16 +1167,22 @@
       const spriteId = Number(img.dataset.hdSprite);
       if (!spriteId) return;
       img.dataset.hdDone = '1';
-      const cached = HD_IMG_CACHE.get(spriteId);
-      if (cached) {
-        if (img.src !== cached) img.src = cached;
-        return;
-      }
-      resolveHdArtwork(spriteId).then(url => {
+      const applyUrl = url => {
         if (url && img.isConnected && Number(img.dataset.hdSprite) === spriteId) {
           img.src = url;
+          img.classList.remove('hidden');
+          img.style.display = '';
+          if (img.nextElementSibling && img.dataset.hdFallback === '1') {
+            img.nextElementSibling.classList.add('hidden');
+          }
         }
-      });
+      };
+      const cached = HD_IMG_CACHE.get(spriteId);
+      if (cached) {
+        applyUrl(cached);
+        return;
+      }
+      resolveHdArtwork(spriteId).then(applyUrl);
     }
 
     let hdObserver = null;
@@ -1296,7 +1332,7 @@
       const syncBtn = document.getElementById('sync-pokeapi-btn');
       const scopeHint = document.getElementById('scope-hint');
       syncBtn.classList.add('hidden');
-      scopeHint.textContent = '（帕底亚全图鉴 + 零之秘宝 DLC 共 417 只，联网自动加载高清官方立绘）';
+      scopeHint.textContent = '（帕底亚全图鉴 + 零之秘宝 DLC 共 417 只，高清立绘按需懒加载）';
 
       if (!list.length) {
         grid.innerHTML = '';
@@ -1469,11 +1505,11 @@
     function renderEvoNodeCard(node, currentId) {
       if (node.ext) {
         const ext = node.ext;
-        const extUrl = HD_IMG_CACHE.get(ext.natId) || HD_CDN_LIST[0](ext.natId);
+        const extUrl = HD_IMG_CACHE.get(ext.natId) || '';
         return `
           <div class="shrink-0 flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/90 text-left">
-            <img src="${extUrl}" data-hd-sprite="${ext.natId}" data-hd-priority="1" alt="${ext.zh}" class="w-12 h-12 md:w-14 md:h-14 object-contain shrink-0" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');" />
-            <div class="hidden w-12 h-12 md:w-14 md:h-14 rounded-lg bg-slate-200/70 flex items-center justify-center text-[11px] font-mono font-bold text-slate-500 shrink-0">#${pad4(ext.natId)}</div>
+            <img ${extUrl ? `src="${extUrl}"` : ''} data-hd-sprite="${ext.natId}" data-hd-priority="1" data-hd-fallback="1" alt="${ext.zh}" class="${extUrl ? '' : 'hidden '}w-12 h-12 md:w-14 md:h-14 object-contain shrink-0" />
+            <div class="${extUrl ? 'hidden ' : ''}w-12 h-12 md:w-14 md:h-14 rounded-lg bg-slate-200/70 flex items-center justify-center text-[11px] font-mono font-bold text-slate-500 shrink-0">#${pad4(ext.natId)}</div>
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
                 <span class="text-[11px] font-mono text-slate-500">全国 #${pad4(ext.natId)}</span>
@@ -2245,7 +2281,12 @@
       });
     }
 
-    window.addEventListener('DOMContentLoaded', initAccessGate);
+    window.addEventListener('DOMContentLoaded', () => {
+      initAccessGate();
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
+    });
   </script>
 </body>
 </html>
