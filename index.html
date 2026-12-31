@@ -7,9 +7,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="帕底亚图鉴" />
   <title>帕底亚地区宝可梦图鉴（含零之秘宝DLC）· Paldea Pokédex</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script defer src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="./words/quest.css">
+  <style>[hidden] { display: none !important; } .hidden { display: none; }</style>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <style>
     :root {
       --accent: #C82333;
@@ -96,6 +98,13 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
+  <div id="quest" hidden>
+    <header id="quest-head"></header>
+    <div id="quest-view" role="main"></div>
+    <dialog id="quest-dialog" aria-labelledby="quest-dialog-title"></dialog>
+    <div id="quest-notice" role="status" hidden></div>
+  </div>
+  <div id="dex-site" hidden>
   <!-- Entry Verification Gate -->
   <div id="access-gate" class="fixed inset-0 z-50 tera-bg flex items-center justify-center p-4 sm:p-6">
     <div id="gate-card" class="bg-white/95 backdrop-blur rounded-3xl shadow-2xl max-w-md md:max-w-xl w-full p-7 sm:p-9 md:p-11 text-center space-y-6 border border-white/40">
@@ -123,6 +132,7 @@
           <span>在此设备记住验证状态</span>
         </label>
       </form>
+      <a href="#words" class="block text-sm font-semibold text-slate-600">← 返回单词大冒险</a>
     </div>
   </div>
 
@@ -162,6 +172,7 @@
         <button type="button" data-tab="dex" class="nav-tab px-4 sm:px-5 md:px-6 py-3 md:py-3.5 text-sm md:text-base font-semibold border-b-2 border-white text-white whitespace-nowrap transition cursor-pointer">
           图鉴浏览
         </button>
+        <a href="#words" class="px-4 sm:px-5 md:px-6 py-3 md:py-3.5 text-sm md:text-base font-semibold text-yellow-200 hover:text-white whitespace-nowrap">背单词</a>
         <button type="button" data-tab="compare" class="nav-tab px-4 sm:px-5 md:px-6 py-3 md:py-3.5 text-sm md:text-base font-medium border-b-2 border-transparent text-white/75 hover:text-white whitespace-nowrap transition cursor-pointer">
           种族值对比 <span id="compare-badge" class="ml-1 px-2 py-0.5 text-xs rounded-full bg-white/20">2</span>
         </button>
@@ -426,6 +437,8 @@
         <div id="lightbox-sub" class="text-xs sm:text-sm text-white/75"></div>
       </div>
     </div>
+  </div>
+
   </div>
 
   </div>
@@ -2243,6 +2256,13 @@
       }
     }
 
+    let gateInitialized = false;
+    function enterDex() {
+      if (gateInitialized) return;
+      gateInitialized = true;
+      initAccessGate();
+    }
+
     function initAccessGate() {
       let saved = false;
       try {
@@ -2282,11 +2302,17 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
-      initAccessGate();
+      if (!window.questReady) {
+        document.getElementById('dex-site').hidden = false;
+        enterDex();
+      }
       if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
         navigator.serviceWorker.register('./sw.js').catch(() => {});
       }
     });
   </script>
+  <script src="./words/config.js"></script>
+  <script src="./words/bank.js"></script>
+  <script src="./words/quest.js"></script>
 </body>
 </html>
